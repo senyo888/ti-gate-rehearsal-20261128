@@ -1,0 +1,47 @@
+name: Missing release reviews
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  authorize:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        missing: [Bella, Aetherwing, Aetherbite, AetherCore, all]
+    name: Require reviews (omit ${{ matrix.missing }})
+    steps:
+      - name: Load the production verifier at its reviewed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: senyo888/thermal-intelligence
+          ref: 5e58b1f7d3ae0d5b8abe23485ef80c4b0a99f742
+          persist-credentials: false
+      - name: Validate a synthetic incomplete attestation
+        env:
+          OMIT: ${{ matrix.missing }}
+        run: |
+          PYTHONPATH=scripts python3 -B - <<'PY'
+          import hashlib, os
+          from release_gate import REVIEWERS, validate_attestation
+          def digest(name):
+              return hashlib.sha256(("disposable-fixture/" + name).encode()).hexdigest()
+          missing = os.environ["OMIT"]
+          candidate = {"operation": "tag", "version": "0.0.1-beta.1", "source": os.environ["GITHUB_SHA"]}
+          receipt = {**candidate, "title": "Disposable fixture", "record_sha256": digest("record"),
+                     "reviews": {role: digest(role) for role in REVIEWERS if missing not in (role, "all")}}
+          validate_attestation(receipt, candidate)
+          PY
+  tag:
+    name: Create disposable version tag
+    needs: authorize
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Create the disposable tag only after authorization
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REPOSITORY" = senyo888/ti-gate-rehearsal-20261128
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/v0.0.1-beta.1 -f sha="$GITHUB_SHA"
